@@ -83,6 +83,7 @@ interface SubprocessStats {
 interface SubprocessParams {
   task: string;
   system_prompt?: string;
+  system_prompt_file?: string;
   tools?: string;
   max_lines?: number;
   effort?: Effort;
@@ -171,6 +172,20 @@ function parseJsonlBuffer(buffer: string, messages: Message[]): string {
   return remainder;
 }
 
+function resolveAppendContent(params: SubprocessParams): string | null {
+  if (params.system_prompt) return params.system_prompt;
+  if (params.system_prompt_file) {
+    const filePath = join(process.cwd(), params.system_prompt_file);
+    if (!existsSync(filePath)) {
+      throw new Error(
+        `system_prompt_file not found: ${params.system_prompt_file} (resolved to ${filePath})`,
+      );
+    }
+    return readFileSync(filePath, "utf-8");
+  }
+  return null;
+}
+
 function buildSessionDir(ctx: {
   sessionManager: { getSessionFile?: () => string | undefined };
 }): string {
@@ -223,7 +238,15 @@ export default function piSubprocess(pi: ExtensionAPI) {
       task: Type.String({ description: "What the worker should do" }),
       system_prompt: Type.Optional(
         Type.String({
-          description: "Custom system prompt (appended to default worker prompt)",
+          description:
+            "Custom system prompt text (appended to default worker prompt). Mutually exclusive with system_prompt_file.",
+        }),
+      ),
+      system_prompt_file: Type.Optional(
+        Type.String({
+          description:
+            "Path to a file whose content is appended to the worker prompt (relative to cwd). " +
+            "Use for static per-phase identities stored on disk. Mutually exclusive with system_prompt.",
         }),
       ),
       tools: Type.Optional(
@@ -249,14 +272,36 @@ export default function piSubprocess(pi: ExtensionAPI) {
     }),
 
     async execute(_id, params: SubprocessParams, signal, _onUpdate, ctx) {
+      if (params.system_prompt && params.system_prompt_file) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: "Error: system_prompt and system_prompt_file are mutually exclusive. Use one or the other.",
+            },
+          ],
+          details: null,
+        };
+      }
+
       const startTime = Date.now();
       const runDir = buildSessionDir(ctx);
       const promptFile = join(runDir, "system.md");
-      const appendFile = params.system_prompt ? join(runDir, "append.md") : null;
       const timeout = params.timeout_ms ?? DEFAULT_TIMEOUT_MS;
 
+      let appendContent: string | null;
+      try {
+        appendContent = resolveAppendContent(params);
+      } catch (err) {
+        return {
+          content: [{ type: "text", text: `Error: ${(err as Error).message}` }],
+          details: null,
+        };
+      }
+      const appendFile = appendContent ? join(runDir, "append.md") : null;
+
       writeFileSync(promptFile, resolveBasePrompt());
-      if (appendFile) writeFileSync(appendFile, params.system_prompt as string);
+      if (appendFile) writeFileSync(appendFile, appendContent as string);
 
       const args = buildArgs(params, runDir, promptFile, appendFile);
 
@@ -356,6 +401,7 @@ export {
   MAX_OUTPUT_LINES,
   parseJsonlBuffer,
   RECURSION_ENV_VAR,
+  resolveAppendContent,
   resolveBasePrompt,
   SUBPROCESS_SYSTEM_FILE,
   saveFullOutput,

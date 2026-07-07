@@ -14,6 +14,7 @@ import {
   type Message,
   parseJsonlBuffer,
   RECURSION_ENV_VAR,
+  resolveAppendContent,
   resolveBasePrompt,
   SUBPROCESS_SYSTEM_FILE,
   type SubprocessParams,
@@ -374,6 +375,44 @@ describe("resolveBasePrompt", () => {
     writeFileSync(join(piDir, "SUBPROCESS_SYSTEM.md"), content);
     process.chdir(dir);
     expect(resolveBasePrompt()).toBe(content);
+  });
+});
+
+describe("resolveAppendContent", () => {
+  const originalCwd = process.cwd();
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+  });
+
+  it("returns null when neither system_prompt nor system_prompt_file", () => {
+    const params: SubprocessParams = { task: "do work" };
+    expect(resolveAppendContent(params)).toBeNull();
+  });
+
+  it("returns system_prompt text directly", () => {
+    const params: SubprocessParams = { task: "do work", system_prompt: "You are a writer." };
+    expect(resolveAppendContent(params)).toBe("You are a writer.");
+  });
+
+  it("reads file content when system_prompt_file is provided", () => {
+    const dir = makeTempDir("sp-file-");
+    const content = "# Write Worker\n\nYou create KB pages.";
+    mkdirSync(join(dir, ".pi", "workers"), { recursive: true });
+    writeFileSync(join(dir, ".pi", "workers", "write.md"), content);
+    process.chdir(dir);
+    const params: SubprocessParams = {
+      task: "write pages",
+      system_prompt_file: ".pi/workers/write.md",
+    };
+    expect(resolveAppendContent(params)).toBe(content);
+  });
+
+  it("throws when system_prompt_file does not exist", () => {
+    const dir = makeTempDir("sp-nofile-");
+    process.chdir(dir);
+    const params: SubprocessParams = { task: "work", system_prompt_file: ".pi/workers/missing.md" };
+    expect(() => resolveAppendContent(params)).toThrow("system_prompt_file not found");
   });
 });
 

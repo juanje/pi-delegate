@@ -48,16 +48,36 @@ The child runs in its own process with a fresh context window. It inherits the p
 
 ### Project system prompt
 
-If `.pi/SUBPROCESS_SYSTEM.md` exists in the working directory, its content replaces the default generic worker prompt. This lets a project define subprocess behavior once — identity, rules, tool constraints — instead of repeating it in every `system_prompt` call.
+If `.pi/SUBPROCESS_SYSTEM.md` exists in the working directory, its content replaces the default generic worker prompt. This lets a project define subprocess behavior once — identity, rules, tool constraints — instead of repeating it in every call.
 
-The `system_prompt` parameter still appends on top of whichever base is used.
+Per-call specialization appends on top of the base via `system_prompt` (inline text) or `system_prompt_file` (path to a file on disk). Use `system_prompt_file` for static per-phase identities that don't change between invocations — the parent agent passes a path and never loads the content into its own context.
 
 Prompt hierarchy:
 
 ```
 .pi/SUBPROCESS_SYSTEM.md (or built-in default)
-  └── system_prompt parameter (per-call specialization)
+  └── system_prompt OR system_prompt_file (per-call specialization)
         └── task parameter (the work item for this subprocess)
+```
+
+Example with multiple worker types:
+
+```
+.pi/
+├── SUBPROCESS_SYSTEM.md        # Shared base (authority, atomicity, return rules)
+└── workers/
+    ├── extract.md              # Extraction identity + manifest format
+    ├── write.md                # Page-writing rules + link format
+    └── fix.md                  # Link-fixing constraints
+```
+
+```
+subprocess(
+  task = "Read /path/to/manifest.md and write pages...",
+  system_prompt_file = ".pi/workers/write.md",
+  tools = "read,write",
+  timeout_ms = 600000
+)
 ```
 
 ### Recursion prevention
@@ -82,7 +102,8 @@ Child sessions are saved alongside the parent session for post-hoc analysis:
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `task` | string | yes | — | What the worker should do |
-| `system_prompt` | string | no | — | Custom prompt appended to the default worker prompt |
+| `system_prompt` | string | no | — | Custom prompt text appended to the worker prompt. Mutually exclusive with `system_prompt_file`. |
+| `system_prompt_file` | string | no | — | Path (relative to cwd) to a file appended to the worker prompt. Use for static identities. Mutually exclusive with `system_prompt`. |
 | `tools` | string | no | `read,bash,grep,find,ls` | Comma-separated tools for the worker |
 | `max_lines` | number | no | `100` | Maximum output lines returned |
 | `effort` | `fast` \| `balanced` \| `thorough` | no | — | Thinking depth (maps to Pi `--thinking` low/medium/high) |
